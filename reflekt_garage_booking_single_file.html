@@ -1,0 +1,408 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Reflekt Garage Booking</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+  </head>
+  <body class="bg-slate-950 text-white min-h-screen">
+    <div id="app"></div>
+
+    <script>
+      const packageData = {
+        stage1: {
+          name: "Stage 1 – Quick In & Out Detail",
+          base: 125,
+          time: "~1–1.5 hours",
+          exterior: ["Hand wash & rinse", "Wheels & tires cleaned", "Tire shine", "Light spray wax (paint gloss & protection)"],
+          interior: ["Light vacuum (seats, carpets, mats)", "Light wipe down of dashboard, console & door panels", "Interior windows cleaned"],
+        },
+        stage2: {
+          name: "Stage 2 – Full Interior & Exterior Detail",
+          base: 225,
+          time: "~2.5–3.5 hours",
+          exterior: ["Thorough hand wash", "Wheels, tires & wheel wells detailed", "Bug & grime removal", "Spray wax / sealant", "Exterior windows cleaned"],
+          interior: ["Full vacuum", "All panels & glass wipedown", "Light steam cleaning (dash, vents, cracks & crevices)", "Shampoo / light extraction of seats & carpets", "Door jambs cleaned", "Interior windows cleaned", "Odor neutralizer"],
+        },
+        stage3: {
+          name: "Stage 3 – Premium Detail & Protection",
+          base: 325,
+          time: "~4–5 hours",
+          exterior: ["Deep wash & decontamination", "Wheels, tires & wheel wells detailed"],
+          interior: ["Full vacuum", "Full steam cleaning", "Full deep seat & carpet extraction", "Leather cleaning & conditioning", "Interior plastic & trim protection", "Interior windows cleaned", "Odor neutralizer"],
+        },
+      };
+
+      const addons = [
+        { name: "Engine bay detail", price: 40 },
+        { name: "Headlight restoration", price: 80 },
+        { name: "Extra pet hair removal", price: 35 },
+        { name: "Clay bar treatment", price: 60 },
+        { name: "Additional paint correction stages", price: 150 },
+      ];
+
+      const serviceTypes = [
+        { key: "full", label: "Interior + Exterior" },
+        { key: "interior", label: "Interior Only" },
+        { key: "exterior", label: "Exterior Only" },
+      ];
+
+      const conditionLevels = [
+        { key: "light", label: "Light", recommendedPackage: "stage1", note: "Best for maintenance vehicles or light cleanup." },
+        { key: "moderate", label: "Moderate", recommendedPackage: "stage2", note: "Best for daily drivers needing a deeper reset." },
+        { key: "heavy", label: "Heavy", recommendedPackage: "stage3", note: "Best for heavily soiled vehicles needing the deepest service." },
+      ];
+
+      const MIN_PARTIAL_PRICE = 95;
+      const TIME_SLOTS = ["9:00 AM", "10:00 AM", "11:00 AM", "12:00 PM", "1:00 PM", "2:00 PM", "3:00 PM", "4:00 PM", "5:00 PM", "6:00 PM", "7:00 PM"];
+      const WEEKDAY_LABELS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+      const BLOCKED_DATES = [];
+      const suvKeywords = ["tahoe","suburban","yukon","escalade","durango","explorer","expedition","rogue","pilot","passport","cr-v","rav4","highlander","4runner","sequoia","telluride","sorento","sportage","palisade","santa fe","gle","gls","g wagon","g-wagon","x3","x5","x7","q3","q5","q7","q8","macan","cayenne","bronco","edge","escape","wrangler","grand cherokee","cherokee","compass","renegade","cx-5","cx-9","atlas","tiguan","armada","pathfinder","murano","model x","model y"];
+      const sedanKeywords = ["civic","accord","camry","corolla","is350","is 350","es350","es 350","altima","maxima","sentra","versa","malibu","impala","charger","300","model 3","model s","m3","g80","a4","a6","c300","e300","s550","elantra","sonata","optima","k5","jetta","passat","tlx","integra","ct4","ct5"];
+
+      const state = {
+        customerName: "",
+        vehicleInput: "",
+        selectedPackage: "stage2",
+        serviceType: "full",
+        conditionLevel: "moderate",
+        selectedAddons: [],
+        showBooking: false,
+        phone: "",
+        address: "",
+        phoneError: "",
+        addressError: "",
+        scheduleError: "",
+        calendarMonth: new Date(),
+        selectedDate: null,
+        selectedTime: "",
+      };
+
+      function detectVehicleType(input) {
+        const text = (input || "").toLowerCase().trim();
+        if (!text) return { type: "sedan", reason: "Defaulted to sedan pricing until a model is entered." };
+        if (suvKeywords.some((k) => text.includes(k))) return { type: "suv", reason: "Detected SUV model from vehicle name." };
+        if (sedanKeywords.some((k) => text.includes(k))) return { type: "sedan", reason: "Detected sedan model from vehicle name." };
+        if (text.includes("suv") || text.includes("crossover") || text.includes("truck")) return { type: "suv", reason: "Detected SUV/crossover wording in the vehicle name." };
+        return { type: "sedan", reason: "Couldn’t confidently identify the model, so defaulted to sedan pricing." };
+      }
+
+      function formatServiceType(serviceType) {
+        return serviceTypes.find((t) => t.key === serviceType)?.label || "Interior + Exterior";
+      }
+
+      function getDisplayPackageName(pkg, serviceType) {
+        if (serviceType === "interior") return pkg.name.replace("Quick In & Out Detail", "Interior Detail").replace("Full Interior & Exterior Detail", "Interior Detail").replace("Premium Detail & Protection", "Premium Interior Detail");
+        if (serviceType === "exterior") return pkg.name.replace("Quick In & Out Detail", "Exterior Detail").replace("Full Interior & Exterior Detail", "Exterior Detail").replace("Premium Detail & Protection", "Premium Exterior Detail");
+        return pkg.name;
+      }
+
+      function getDisplayedBasePrice(base, serviceType) {
+        if (serviceType === "full") return base;
+        return Math.max(base - 65, MIN_PARTIAL_PRICE);
+      }
+
+      function getRecommendedPackage(conditionLevel) {
+        return conditionLevels.find((x) => x.key === conditionLevel)?.recommendedPackage || "stage2";
+      }
+
+      function getAddonTotal(selectedAddons) {
+        return addons.filter((a) => selectedAddons.includes(a.name)).reduce((s, a) => s + a.price, 0);
+      }
+
+      function validatePhoneNumber(value) {
+        const digits = (value || "").replace(/\D/g, "");
+        if (digits.length !== 10 && digits.length !== 11) return "Enter a valid phone number.";
+        if (digits.length === 11 && !digits.startsWith("1")) return "Enter a valid phone number.";
+        return "";
+      }
+
+      function validateAddress(value) {
+        const trimmed = (value || "").trim();
+        if (trimmed.length < 8) return "Enter a fuller service address.";
+        const hasStreetNumber = /\d/.test(trimmed);
+        const hasStreetWord = /(street|st|road|rd|avenue|ave|lane|ln|drive|dr|court|ct|boulevard|blvd|way|place|pl|terrace|ter)/i.test(trimmed);
+        if (!hasStreetNumber || !hasStreetWord) return "Enter a valid street address.";
+        return "";
+      }
+
+      function formatDateKey(date) {
+        if (!date) return "";
+        const y = date.getFullYear();
+        const m = String(date.getMonth() + 1).padStart(2, "0");
+        const d = String(date.getDate()).padStart(2, "0");
+        return `${y}-${m}-${d}`;
+      }
+
+      function isBlockedDay(day) { return BLOCKED_DATES.includes(formatDateKey(day)); }
+      function isPastDay(day) {
+        const today = new Date(); today.setHours(0,0,0,0);
+        const compare = new Date(day); compare.setHours(0,0,0,0);
+        return compare < today;
+      }
+      function isSameDay(a,b){ return a && b && a.getFullYear()===b.getFullYear() && a.getMonth()===b.getMonth() && a.getDate()===b.getDate(); }
+      function formatMonthYear(date){ return date.toLocaleDateString(undefined,{month:"long",year:"numeric"}); }
+      function formatSelectedDate(date){ return date ? date.toLocaleDateString(undefined,{weekday:"short",month:"short",day:"numeric",year:"numeric"}) : "No date selected"; }
+      function getCalendarDays(baseDate){
+        const start = new Date(baseDate.getFullYear(), baseDate.getMonth(), 1);
+        const end = new Date(baseDate.getFullYear(), baseDate.getMonth() + 1, 0);
+        const out = [];
+        for(let i=0;i<start.getDay();i++) out.push(null);
+        for(let d=1; d<=end.getDate(); d++) out.push(new Date(baseDate.getFullYear(), baseDate.getMonth(), d));
+        while(out.length % 7 !== 0) out.push(null);
+        return out;
+      }
+
+      function getComputed() {
+        const detection = detectVehicleType(state.vehicleInput);
+        const vehicleType = detection.type;
+        const recommendedPackageKey = getRecommendedPackage(state.conditionLevel);
+        const pkg = packageData[state.selectedPackage];
+        const recommendedPackage = packageData[recommendedPackageKey];
+        const addonTotal = getAddonTotal(state.selectedAddons);
+        const suvFee = vehicleType === "suv" ? 25 : 0;
+        const partialDiscount = state.serviceType === "full" ? 0 : 65;
+        let packageTotal = pkg.base + suvFee - partialDiscount;
+        if (state.serviceType !== "full" && packageTotal < MIN_PARTIAL_PRICE) packageTotal = MIN_PARTIAL_PRICE;
+        return {
+          detection,
+          vehicleType,
+          recommendedPackageKey,
+          recommendedPackage,
+          displayedPackageName: getDisplayPackageName(pkg, state.serviceType),
+          displayedRecommendedName: getDisplayPackageName(recommendedPackage, state.serviceType),
+          visibleExterior: state.serviceType !== "interior",
+          visibleInterior: state.serviceType !== "exterior",
+          pricing: { suvFee, partialDiscount, addonTotal, total: packageTotal + addonTotal, baseDisplayed: getDisplayedBasePrice(pkg.base, state.serviceType) },
+          calendarDays: getCalendarDays(state.calendarMonth),
+        };
+      }
+
+      function render() {
+        const c = getComputed();
+        const app = document.getElementById('app');
+        app.innerHTML = `
+          <div class="max-w-6xl mx-auto px-4 py-10 sm:px-6 sm:py-16 pb-28">
+            <div class="mb-10 grid gap-6 lg:grid-cols-[1.1fr_0.9fr] lg:items-center">
+              <div>
+                <div class="mb-4 inline-flex rounded-full border border-white/15 bg-white/5 px-4 py-2 text-xs text-white/75 sm:text-sm">Reflekt Garage • Single-File Booking Portal</div>
+                <h1 class="text-3xl font-semibold leading-tight sm:text-4xl md:text-5xl">Premium estimate and booking portal</h1>
+                <p class="mt-4 max-w-3xl text-sm text-white/65 sm:text-base">This version does not need Vite or React hosting. Save it as one HTML file and host it anywhere.</p>
+              </div>
+              <div class="rounded-3xl border border-white/10 bg-white/5 p-5 sm:p-6">
+                <div class="text-xs uppercase tracking-[0.22em] text-white/45 sm:text-sm">How It Works</div>
+                <div class="mt-4 space-y-3 text-sm text-white/70">
+                  <div class="rounded-2xl border border-white/10 bg-black/20 p-4">1. Enter your vehicle</div>
+                  <div class="rounded-2xl border border-white/10 bg-black/20 p-4">2. Auto-detect sedan or SUV</div>
+                  <div class="rounded-2xl border border-white/10 bg-black/20 p-4">3. Auto-recommend a stage</div>
+                  <div class="rounded-2xl border border-white/10 bg-black/20 p-4">4. Pick day, time, and submit request</div>
+                </div>
+              </div>
+            </div>
+
+            <div class="grid gap-8 lg:grid-cols-[1.05fr_0.95fr]">
+              <div class="space-y-8">
+                <div class="rounded-3xl border border-white/10 bg-white/5 p-5 sm:p-6">
+                  <h2 class="mb-4 text-xl font-semibold sm:text-2xl">Start Your Estimate</h2>
+                  <div class="grid gap-4 md:grid-cols-2">
+                    <input id="customerName" value="${escapeHtml(state.customerName)}" placeholder="Name" class="min-h-[52px] rounded-xl border border-white/20 bg-black px-4 py-3 text-base md:col-span-2" />
+                    <input id="vehicleInput" value="${escapeHtml(state.vehicleInput)}" placeholder="Vehicle make and model" class="min-h-[52px] rounded-xl border border-white/20 bg-black px-4 py-3 text-base md:col-span-2" />
+                  </div>
+                  <div class="mt-4 rounded-2xl border border-white/10 bg-black/20 p-4 text-sm text-white/70">
+                    <div class="font-semibold text-white">Vehicle detection</div>
+                    <div class="mt-2">Detected type: <span class="font-semibold text-white">${c.vehicleType.toUpperCase()}</span></div>
+                    <div class="mt-1">${escapeHtml(c.detection.reason)}</div>
+                  </div>
+                </div>
+
+                <div>
+                  <h2 class="mb-4 text-xl font-semibold">Condition Level</h2>
+                  <div class="grid gap-4 md:grid-cols-3">
+                    ${conditionLevels.map(level => `
+                      <button data-condition="${level.key}" class="condition-btn min-h-[120px] rounded-2xl border p-5 text-left transition ${state.conditionLevel===level.key ? 'bg-white text-black' : 'border-white/20 bg-white/5'}">
+                        <div class="text-lg font-semibold">${level.label}</div>
+                        <div class="mt-2 text-sm ${state.conditionLevel===level.key ? 'text-black/70' : 'text-white/60'}">${level.note}</div>
+                        <div class="mt-3 text-sm font-semibold">Recommends: ${getDisplayPackageName(packageData[level.recommendedPackage], state.serviceType)}</div>
+                      </button>
+                    `).join('')}
+                  </div>
+                </div>
+
+                <div>
+                  <h2 class="mb-4 text-xl font-semibold">Choose Service Type</h2>
+                  <div class="grid gap-3 sm:flex sm:flex-wrap sm:gap-4">
+                    ${serviceTypes.map(type => `
+                      <button data-service="${type.key}" class="service-btn min-h-[52px] rounded-xl border px-6 py-3 text-base transition ${state.serviceType===type.key ? 'bg-white text-black' : 'border-white/20 bg-white/5'}">${type.label}</button>
+                    `).join('')}
+                  </div>
+                </div>
+
+                <div>
+                  <h2 class="mb-4 text-xl font-semibold">Package</h2>
+                  <div class="grid gap-4 md:grid-cols-3 md:gap-6">
+                    ${Object.entries(packageData).map(([key,data]) => `
+                      <button data-package="${key}" class="package-btn min-h-[165px] rounded-2xl border p-5 text-left transition sm:p-6 ${state.selectedPackage===key ? 'bg-white text-black' : 'border-white/20 bg-white/5'}">
+                        <div class="flex items-start justify-between gap-3">
+                          <div>
+                            <h3 class="text-lg font-semibold">${getDisplayPackageName(data, state.serviceType)}</h3>
+                            <p class="mt-2 text-sm opacity-80">${data.time}</p>
+                          </div>
+                        </div>
+                        <p class="mt-3 font-semibold">Starting at $${getDisplayedBasePrice(data.base, state.serviceType)}</p>
+                      </button>
+                    `).join('')}
+                  </div>
+                </div>
+
+                <div>
+                  <h2 class="mb-4 text-xl font-semibold">Add-On Services</h2>
+                  <div class="grid gap-4 md:grid-cols-2">
+                    ${addons.map(addon => `
+                      <button data-addon="${escapeAttr(addon.name)}" class="addon-btn min-h-[72px] rounded-2xl border p-4 text-left transition ${state.selectedAddons.includes(addon.name) ? 'bg-white text-black' : 'border-white/20 bg-white/5'}">
+                        <div class="flex items-center justify-between gap-4"><span class="font-semibold">${addon.name}</span><span class="font-semibold">+$${addon.price}</span></div>
+                      </button>
+                    `).join('')}
+                  </div>
+                </div>
+              </div>
+
+              <div class="rounded-3xl border border-white/10 bg-white/5 p-5 sm:p-6 lg:sticky lg:top-6 lg:h-fit">
+                <div class="mb-4 text-xs uppercase tracking-[0.22em] text-white/45 sm:text-sm">Instant Estimate</div>
+                <h2 class="text-2xl font-semibold">${c.displayedPackageName}</h2>
+                <p class="mt-2 text-white/70">${formatServiceType(state.serviceType)}</p>
+                <p class="mt-1 text-sm text-white/55">Estimated time: ${packageData[state.selectedPackage].time}</p>
+                <div class="mt-6 rounded-2xl border border-white/10 bg-black/20 p-4">
+                  <div class="text-sm text-white/55">Estimated total</div>
+                  <div class="mt-1 text-4xl font-semibold">$${c.pricing.total}</div>
+                </div>
+                <div class="mt-6 rounded-2xl border border-white/10 bg-white/5 p-4 text-sm text-white/75">
+                  Recommended package: <span class="font-semibold text-white">${c.displayedRecommendedName}</span>
+                </div>
+                <button id="bookNowBtn" class="mt-6 w-full rounded-xl bg-white py-3 font-semibold text-black">Book This Estimate</button>
+              </div>
+            </div>
+
+            <div id="bookingSection" class="mt-14 rounded-3xl border border-white/10 bg-white/5 p-5 sm:p-8 ${state.showBooking ? '' : 'hidden'}">
+              <div class="mb-6 flex flex-col gap-4 md:flex-row md:items-end md:justify-between">
+                <div>
+                  <div class="text-xs uppercase tracking-[0.22em] text-white/45 sm:text-sm">Book Now</div>
+                  <h2 class="mt-2 text-2xl font-semibold sm:text-3xl">Continue with this estimate</h2>
+                  <p class="mt-2 text-sm text-white/65 sm:text-base">Choose your preferred day and time. Available booking slots run from 9:00 AM to 7:00 PM.</p>
+                </div>
+                <div class="rounded-2xl border border-white/10 bg-black/20 px-5 py-4 text-sm text-white/75">
+                  <div class="font-semibold text-white">Selected Estimate</div>
+                  <div class="mt-1">${c.displayedPackageName}</div>
+                  <div>${formatServiceType(state.serviceType)} • ${c.vehicleType.toUpperCase()}</div>
+                  <div class="mt-1 font-semibold text-white">Estimated Total: $${c.pricing.total}</div>
+                </div>
+              </div>
+
+              <div class="grid gap-8 lg:grid-cols-[1.15fr_0.85fr]">
+                <form id="bookingForm" class="grid gap-6">
+                  <div class="rounded-2xl border border-white/10 bg-black/20 p-5">
+                    <div class="mb-4 flex items-center justify-between gap-4">
+                      <div>
+                        <div class="text-lg font-semibold text-white">Choose a day</div>
+                        <div class="text-sm text-white/60">Select any available date on the calendar.</div>
+                      </div>
+                      <div class="flex items-center gap-2">
+                        <button type="button" id="prevMonth" class="rounded-xl border border-white/15 bg-white/5 px-3 py-2 text-sm text-white/80">Prev</button>
+                        <button type="button" id="nextMonth" class="rounded-xl border border-white/15 bg-white/5 px-3 py-2 text-sm text-white/80">Next</button>
+                      </div>
+                    </div>
+                    <div class="mb-4 text-center text-lg font-semibold text-white">${formatMonthYear(state.calendarMonth)}</div>
+                    <div class="grid grid-cols-7 gap-2 text-center text-xs uppercase tracking-wide text-white/45">${WEEKDAY_LABELS.map(x=>`<div class="py-2">${x}</div>`).join('')}</div>
+                    <div class="grid grid-cols-7 gap-2">
+                      ${c.calendarDays.map((day, idx) => {
+                        const disabled = !day || isPastDay(day) || isBlockedDay(day);
+                        const selected = isSameDay(day, state.selectedDate);
+                        return `<button ${disabled ? 'disabled' : ''} data-day="${day ? formatDateKey(day) : ''}" type="button" class="calendar-day min-h-[52px] rounded-xl border text-sm transition ${disabled ? 'cursor-not-allowed border-white/5 bg-white/[0.02] text-white/20' : selected ? 'border-white bg-white text-black' : 'border-white/10 bg-white/5 text-white hover:bg-white/10'}">${day ? day.getDate() : ''}</button>`;
+                      }).join('')}
+                    </div>
+                  </div>
+
+                  <div class="rounded-2xl border border-white/10 bg-black/20 p-5">
+                    <div class="mb-4 text-lg font-semibold text-white">Choose a time</div>
+                    <div class="grid gap-3 sm:grid-cols-3 md:grid-cols-4">
+                      ${TIME_SLOTS.map(time => `<button type="button" data-time="${time}" class="time-slot min-h-[48px] rounded-xl border px-3 py-2 text-sm transition ${state.selectedTime===time ? 'border-white bg-white text-black' : 'border-white/10 bg-white/5 text-white hover:bg-white/10'}">${time}</button>`).join('')}
+                    </div>
+                    ${state.scheduleError ? `<p class="mt-3 text-sm text-red-400">${state.scheduleError}</p>` : ''}
+                  </div>
+
+                  <div class="grid gap-4 md:grid-cols-2">
+                    <div class="md:col-span-2">
+                      <input id="phone" value="${escapeHtml(state.phone)}" placeholder="Phone Number" class="min-h-[52px] w-full rounded-xl border border-white/20 bg-black px-4 py-3 text-base" />
+                      ${state.phoneError ? `<p class="mt-2 text-sm text-red-400">${state.phoneError}</p>` : ''}
+                    </div>
+                    <div class="md:col-span-2">
+                      <input id="address" value="${escapeHtml(state.address)}" placeholder="Service Address" class="min-h-[52px] w-full rounded-xl border border-white/20 bg-black px-4 py-3 text-base" />
+                      ${state.addressError ? `<p class="mt-2 text-sm text-red-400">${state.addressError}</p>` : ''}
+                    </div>
+                  </div>
+
+                  <button class="min-h-[52px] w-full rounded-xl bg-white py-3 font-semibold text-black">Submit Booking</button>
+                </form>
+
+                <div class="space-y-4">
+                  <div class="rounded-2xl border border-white/10 bg-black/20 p-5 text-sm text-white/75">
+                    <div class="mb-3 text-lg font-semibold text-white">Selected Appointment</div>
+                    <div class="space-y-2">
+                      <div><span class="text-white/55">Day:</span> <span class="font-semibold text-white">${formatSelectedDate(state.selectedDate)}</span></div>
+                      <div><span class="text-white/55">Time:</span> <span class="font-semibold text-white">${state.selectedTime || 'No time selected'}</span></div>
+                    </div>
+                  </div>
+                  <div id="successCard" class="${state.showSuccess ? '' : 'hidden'} rounded-2xl border border-white/10 bg-white p-5 text-black">
+                    <div class="text-lg font-semibold">You're all set for booking</div>
+                    <p class="mt-2 text-sm text-black/70">This single-file version is ready to host anywhere. Connect your backend/webhooks after hosting.</p>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        `;
+
+        bindEvents();
+      }
+
+      function bindEvents() {
+        document.getElementById('customerName').oninput = (e) => { state.customerName = e.target.value; render(); };
+        document.getElementById('vehicleInput').oninput = (e) => { state.vehicleInput = e.target.value; render(); };
+        document.querySelectorAll('.condition-btn').forEach(btn => btn.onclick = () => { state.conditionLevel = btn.dataset.condition; state.selectedPackage = getRecommendedPackage(state.conditionLevel); render(); });
+        document.querySelectorAll('.service-btn').forEach(btn => btn.onclick = () => { state.serviceType = btn.dataset.service; render(); });
+        document.querySelectorAll('.package-btn').forEach(btn => btn.onclick = () => { state.selectedPackage = btn.dataset.package; state.showBooking = true; render(); document.getElementById('bookingSection')?.scrollIntoView({behavior:'smooth'}); });
+        document.querySelectorAll('.addon-btn').forEach(btn => btn.onclick = () => {
+          const name = btn.dataset.addon;
+          state.selectedAddons = state.selectedAddons.includes(name) ? state.selectedAddons.filter(x => x !== name) : [...state.selectedAddons, name];
+          render();
+        });
+        const bookNow = document.getElementById('bookNowBtn');
+        if (bookNow) bookNow.onclick = () => { state.showBooking = true; render(); document.getElementById('bookingSection')?.scrollIntoView({behavior:'smooth'}); };
+        const prev = document.getElementById('prevMonth'); if (prev) prev.onclick = () => { state.calendarMonth = new Date(state.calendarMonth.getFullYear(), state.calendarMonth.getMonth()-1, 1); render(); };
+        const next = document.getElementById('nextMonth'); if (next) next.onclick = () => { state.calendarMonth = new Date(state.calendarMonth.getFullYear(), state.calendarMonth.getMonth()+1, 1); render(); };
+        document.querySelectorAll('.calendar-day').forEach(btn => btn.onclick = () => { if (!btn.dataset.day) return; const [y,m,d] = btn.dataset.day.split('-').map(Number); state.selectedDate = new Date(y, m-1, d); state.scheduleError = ''; render(); });
+        document.querySelectorAll('.time-slot').forEach(btn => btn.onclick = () => { state.selectedTime = btn.dataset.time; state.scheduleError = ''; render(); });
+        const phone = document.getElementById('phone'); if (phone) phone.oninput = (e) => { state.phone = e.target.value; state.phoneError = validatePhoneNumber(state.phone); };
+        const address = document.getElementById('address'); if (address) address.oninput = (e) => { state.address = e.target.value; state.addressError = validateAddress(state.address); };
+        const form = document.getElementById('bookingForm');
+        if (form) form.onsubmit = (e) => {
+          e.preventDefault();
+          state.phoneError = validatePhoneNumber(state.phone);
+          state.addressError = validateAddress(state.address);
+          state.scheduleError = !state.selectedDate || !state.selectedTime ? 'Choose a day and time before submitting.' : '';
+          if (state.phoneError || state.addressError || state.scheduleError) { render(); return; }
+          state.showSuccess = true;
+          render();
+          document.getElementById('successCard')?.scrollIntoView({behavior:'smooth'});
+        };
+      }
+
+      function escapeHtml(str) {
+        return String(str || '').replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;');
+      }
+      function escapeAttr(str) { return escapeHtml(str).replaceAll("'", '&#39;'); }
+
+      render();
+    </script>
+  </body>
+</html>
